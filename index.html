@@ -16,6 +16,7 @@ body {
 }
 
 button, input { font: inherit; }
+form { margin: 0; }
 
 button {
   cursor: pointer;
@@ -71,6 +72,7 @@ input:focus { border-color: #2457d6; }
 }
 
 header {
+  position: relative;
   height: 58px;
   flex-shrink: 0;
   background: white;
@@ -82,6 +84,30 @@ header {
 }
 
 header h2 { font-size: 19px; }
+
+#profilePanel {
+  position: absolute;
+  z-index: 2;
+  top: 64px;
+  right: 12px;
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100dvh - 76px);
+  overflow-y: auto;
+  padding: 18px;
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 9px;
+  box-shadow: 0 8px 24px #0002;
+}
+
+#profilePanel h3 { margin: 0 0 14px; }
+#profilePanel h4 { margin: 18px 0 8px; }
+#profilePanel input { margin-bottom: 8px; }
+#profilePanel form button { width: 100%; }
+#profilePanel p { font-size: 13px; color: #555; line-height: 1.4; }
+#profileStatus { font-size: 13px; margin-top: 12px; white-space: pre-wrap; }
+#deleteAccountButton { background: #b42318; }
+#deleteAccountButton:hover { background: #912018; }
 
 #layout {
   flex: 1;
@@ -199,6 +225,7 @@ header h2 { font-size: 19px; }
   .userStatus { font-size: 10px; }
   header { padding: 0 10px; }
   header h2 { font-size: 16px; }
+  header button { padding: 8px 9px; font-size: 12px; }
   .message { max-width: 90%; }
 }
 </style>
@@ -228,8 +255,35 @@ header h2 { font-size: 19px; }
 
 <header>
   <h2>Messagerie</h2>
-  <button id="logout">Déconnexion</button>
+  <div>
+    <button id="profileButton" type="button" aria-expanded="false" aria-controls="profilePanel">Mon profil</button>
+    <button id="logout" type="button">Déconnexion</button>
+  </div>
 </header>
+
+<section id="profilePanel" class="hidden" aria-label="Gestion du profil">
+  <h3>Gérer mon profil</h3>
+  <form id="pseudoForm">
+    <h4>Modifier le pseudo</h4>
+    <input id="newPseudo" placeholder="Nouveau pseudonyme" minlength="2" maxlength="30" required>
+    <button type="submit">Enregistrer le pseudo</button>
+  </form>
+
+  <form id="passwordForm">
+    <h4>Modifier le mot de passe</h4>
+    <input id="currentPassword" type="password" placeholder="Mot de passe actuel" autocomplete="current-password" required>
+    <input id="newPassword" type="password" placeholder="Nouveau mot de passe (6 caractères minimum)" minlength="6" autocomplete="new-password" required>
+    <button type="submit">Changer le mot de passe</button>
+  </form>
+
+  <form id="deleteAccountForm">
+    <h4>Demander la suppression du compte</h4>
+    <p>Confirmez votre adresse e-mail. Une demande sera envoyée dans la messagerie à l’administrateur. Votre compte ne sera pas supprimé automatiquement.</p>
+    <input id="deleteAccountEmail" type="email" placeholder="Votre adresse e-mail" autocomplete="email" required>
+    <button id="deleteAccountButton" type="submit">Envoyer la demande</button>
+  </form>
+  <div id="profileStatus" role="status" aria-live="polite"></div>
+</section>
 
 <div id="layout">
 
@@ -270,13 +324,17 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signOut,
-  onAuthStateChanged
+  onAuthStateChanged,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  updatePassword
 } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
 
 import {
   getDatabase,
   ref,
   set,
+  update,
   get,
   push,
   onValue,
@@ -300,6 +358,7 @@ const firebaseConfig = {
 const appFirebase = initializeApp(firebaseConfig);
 const auth = getAuth(appFirebase);
 const db = getDatabase(appFirebase);
+const ADMIN_EMAIL = "toyboy6126@gmail.com";
 
 // ELEMENTS
 const authScreen = document.getElementById("auth");
@@ -370,6 +429,108 @@ document.getElementById("authButton").onclick = async () => {
 
 document.getElementById("logout").onclick = () => signOut(auth);
 
+document.getElementById("profileButton").onclick = () => {
+  const panel = document.getElementById("profilePanel");
+  const isOpening = panel.classList.contains("hidden");
+  panel.classList.toggle("hidden", !isOpening);
+  document.getElementById("profileButton")
+    .setAttribute("aria-expanded", String(isOpening));
+  document.getElementById("profileStatus").textContent = "";
+};
+
+document.getElementById("pseudoForm").onsubmit = async event => {
+  event.preventDefault();
+  const status = document.getElementById("profileStatus");
+  const pseudo = document.getElementById("newPseudo").value.trim();
+  status.textContent = "";
+
+  if (pseudo.length < 2) {
+    status.textContent = "Le pseudonyme doit contenir au moins 2 caractères.";
+    return;
+  }
+
+  try {
+    await update(ref(db, "users/" + currentUser.uid), { pseudo });
+    status.textContent = "Votre pseudonyme a été modifié.";
+  } catch (error) {
+    status.textContent = "Impossible de modifier le pseudonyme : " + error.message;
+  }
+};
+
+document.getElementById("passwordForm").onsubmit = async event => {
+  event.preventDefault();
+  const status = document.getElementById("profileStatus");
+  const currentPassword = document.getElementById("currentPassword").value;
+  const newPassword = document.getElementById("newPassword").value;
+  status.textContent = "";
+
+  try {
+    const credential = EmailAuthProvider.credential(currentUser.email, currentPassword);
+    await reauthenticateWithCredential(currentUser, credential);
+    await updatePassword(currentUser, newPassword);
+    document.getElementById("passwordForm").reset();
+    status.textContent = "Votre mot de passe a été modifié.";
+  } catch (error) {
+    status.textContent = "Impossible de modifier le mot de passe : " + error.message;
+  }
+};
+
+document.getElementById("deleteAccountForm").onsubmit = async event => {
+  event.preventDefault();
+  const status = document.getElementById("profileStatus");
+  const enteredEmail = document.getElementById("deleteAccountEmail").value.trim();
+  status.textContent = "";
+
+  if (enteredEmail.toLowerCase() !== currentUser.email.toLowerCase()) {
+    status.textContent = "L’adresse e-mail saisie ne correspond pas à votre compte.";
+    return;
+  }
+
+  try {
+    const usersSnapshot = await get(ref(db, "users"));
+    let admin = null;
+    usersSnapshot.forEach(child => {
+      if (child.val().isAdmin === true) {
+        admin = { uid: child.key, pseudo: child.val().pseudo };
+      }
+    });
+
+    if (!admin) {
+      throw new Error("Le compte administrateur n'est pas encore disponible dans la messagerie.");
+    }
+
+    const chatId = chatIdFor(currentUser.uid, admin.uid);
+    const chatRef = ref(db, "chats/" + chatId);
+    const existing = await get(chatRef);
+
+    if (!existing.exists()) {
+      await set(chatRef, {
+        members: {
+          [currentUser.uid]: true,
+          [admin.uid]: true
+        },
+        createdAt: serverTimestamp()
+      });
+    }
+
+    await Promise.all([
+      set(ref(db, `userChats/${currentUser.uid}/${chatId}`), true),
+      set(ref(db, `userChats/${admin.uid}/${chatId}`), true)
+    ]);
+
+    await set(push(ref(db, `chats/${chatId}/messages`)), {
+      text: `Adresse e-mail : ${enteredEmail}\nCette utilisateur veut supprimer son compte de la messagerie en ligne`,
+      senderId: currentUser.uid,
+      createdAt: serverTimestamp()
+    });
+
+    document.getElementById("deleteAccountForm").reset();
+    status.textContent = "Votre demande a été envoyée à l’administrateur dans la messagerie.";
+  } catch (error) {
+    status.textContent = "Impossible d’envoyer la demande : " + error.message;
+  }
+};
+
 // UTILISATEUR CONNECTÉ
 
 onAuthStateChanged(auth, async user => {
@@ -391,13 +552,21 @@ onAuthStateChanged(auth, async user => {
 
   const profileRef = ref(db, "users/" + user.uid);
   const profile = await get(profileRef);
+  let pseudo = profile.val()?.pseudo;
 
   if (!profile.exists()) {
+    pseudo = user.email.split("@")[0];
     await set(profileRef, {
-      pseudo: user.email.split("@")[0],
+      pseudo,
       createdAt: serverTimestamp()
     });
   }
+
+  if (user.email?.toLowerCase() === ADMIN_EMAIL) {
+    await update(profileRef, { isAdmin: true });
+  }
+
+  document.getElementById("newPseudo").value = pseudo || user.email.split("@")[0];
 
   loadUsers();
 });
